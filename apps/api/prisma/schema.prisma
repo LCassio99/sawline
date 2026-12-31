@@ -1,0 +1,178 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// A woodworking shop. Every other row belongs to exactly one workshop (multi-tenant).
+model Workshop {
+  id                  String   @id @default(uuid())
+  name                String
+  currency            String   @default("USD")
+  edgeBandingPerMeter Float    @default(4)
+  cuttingPerMeter     Float    @default(2.5)
+  /// Leftovers at least this big (either orientation) go back into stock.
+  minOffcutWidth      Int      @default(300)
+  minOffcutHeight     Int      @default(200)
+  createdAt           DateTime @default(now())
+
+  users     User[]
+  materials Material[]
+  projects  Project[]
+  plans     Plan[]
+  offcuts   Offcut[]
+}
+
+enum Role {
+  OWNER
+  OPERATOR
+}
+
+model User {
+  id               String   @id @default(uuid())
+  email            String   @unique
+  name             String
+  passwordHash     String
+  role             Role     @default(OWNER)
+  refreshTokenHash String?
+  workshopId       String
+  workshop         Workshop @relation(fields: [workshopId], references: [id], onDelete: Cascade)
+  createdAt        DateTime @default(now())
+
+  @@index([workshopId])
+}
+
+model Material {
+  id            String   @id @default(uuid())
+  workshopId    String
+  workshop      Workshop @relation(fields: [workshopId], references: [id], onDelete: Cascade)
+  name          String
+  thicknessMm   Int
+  sheetWidth    Int
+  sheetHeight   Int
+  kerf          Float    @default(3)
+  trim          Int      @default(10)
+  hasGrain      Boolean  @default(false)
+  pricePerSheet Float
+  archived      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  parts   Part[]
+  offcuts Offcut[]
+
+  @@index([workshopId])
+}
+
+enum ProjectStatus {
+  DRAFT
+  QUOTED
+  IN_PRODUCTION
+  DONE
+}
+
+model Project {
+  id         String        @id @default(uuid())
+  workshopId String
+  workshop   Workshop      @relation(fields: [workshopId], references: [id], onDelete: Cascade)
+  name       String
+  customer   String
+  status     ProjectStatus @default(DRAFT)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  parts Part[]
+  plans Plan[]
+
+  @@index([workshopId])
+}
+
+model Part {
+  id         String   @id @default(uuid())
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  materialId String
+  material   Material @relation(fields: [materialId], references: [id])
+  label      String
+  width      Int
+  height     Int
+  quantity   Int
+  keepGrain  Boolean  @default(false)
+  edgeLong   Int      @default(0)
+  edgeShort  Int      @default(0)
+  position   Int      @default(0)
+
+  pieces PlanPiece[]
+
+  @@index([projectId])
+}
+
+enum PlanStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+/// One optimization run for a project. Solved by a background worker.
+model Plan {
+  id         String     @id @default(uuid())
+  workshopId String
+  workshop   Workshop   @relation(fields: [workshopId], references: [id], onDelete: Cascade)
+  projectId  String
+  project    Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  status     PlanStatus @default(QUEUED)
+  progress   Int        @default(0)
+  error      String?
+  /// One CutPlan per material (see @sawline/optimizer) plus the quote.
+  result     Json?
+  createdAt  DateTime   @default(now())
+  finishedAt DateTime?
+
+  pieces           PlanPiece[]
+  offcutsProduced  Offcut[]    @relation("producedBy")
+  offcutsConsumed  Offcut[]    @relation("consumedBy")
+
+  @@index([workshopId])
+  @@index([projectId])
+}
+
+/// One physical piece to cut. Its short code is printed as a QR label and scanned on the shop floor.
+model PlanPiece {
+  id         String    @id @default(uuid())
+  code       String    @unique
+  planId     String
+  plan       Plan      @relation(fields: [planId], references: [id], onDelete: Cascade)
+  partId     String
+  part       Part      @relation(fields: [partId], references: [id], onDelete: Cascade)
+  materialId String
+  sheetIndex Int
+  /// Index of the placement on its sheet, so the drawing can show which pieces are already cut.
+  slot       Int       @default(0)
+  width      Int
+  height     Int
+  cutAt      DateTime?
+  cutById    String?
+
+  @@index([planId])
+}
+
+/// A leftover piece of a material, kept in stock and used first by the next optimization.
+model Offcut {
+  id               String   @id @default(uuid())
+  workshopId       String
+  workshop         Workshop @relation(fields: [workshopId], references: [id], onDelete: Cascade)
+  materialId       String
+  material         Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  width            Int
+  height           Int
+  producedByPlanId String?
+  producedBy       Plan?    @relation("producedBy", fields: [producedByPlanId], references: [id], onDelete: SetNull)
+  consumedByPlanId String?
+  consumedBy       Plan?    @relation("consumedBy", fields: [consumedByPlanId], references: [id], onDelete: SetNull)
+  createdAt        DateTime @default(now())
+
+  @@index([workshopId, materialId, consumedByPlanId])
+}

@@ -1,0 +1,20 @@
+{
+  "name": "sawline",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Cutting plans, offcut stock and shop-floor tracking for panel shops.",
+  "author": "Luciano Brito",
+  "license": "MIT",
+  "packageManager": "pnpm@9.12.0",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build:optimizer": "pnpm --filter @sawline/optimizer build",
+    "postinstall": "pnpm build:optimizer && pnpm --filter @sawline/api exec prisma generate",
+    "dev": "pnpm build:optimizer && pnpm --parallel --filter @sawline/api --filter @sawline/web dev",
+    "build": "pnpm -r build",
+    "test": "pnpm --filter @sawline/optimizer test",
+    "test:e2e": "pnpm --filter @sawline/api test:e2e",
+    "typecheck": "pnpm -r typecheck",
+    "db:setup": "pnpm --filter @sawline/api exec prisma migrate dev --name init && pnpm --filter @sawline/api db:seed"
+  }
+}
