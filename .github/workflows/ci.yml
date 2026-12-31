@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sawline
+          POSTGRES_PASSWORD: sawline
+          POSTGRES_DB: sawline
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sawline"
+          --health-interval 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://sawline:sawline@localhost:5432/sawline?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: ci-access-secret
+      JWT_REFRESH_SECRET: ci-refresh-secret
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile=false # also builds the optimizer and generates the Prisma client
+      - name: Optimizer — unit and property tests
+        run: pnpm test
+      - name: Typecheck (optimizer, api, web)
+        run: pnpm typecheck
+      - name: Database schema
+        # Committed migrations win; before the first one exists, push the schema directly.
+        run: |
+          if [ -d apps/api/prisma/migrations ]; then pnpm --filter @sawline/api exec prisma migrate deploy
+          else pnpm --filter @sawline/api exec prisma db push --skip-generate; fi
+      - name: API — e2e (auth, roles, tenant isolation)
+        run: pnpm test:e2e
+      - name: Build everything
+        run: pnpm build
